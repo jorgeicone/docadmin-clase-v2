@@ -1,5 +1,5 @@
 import { test, expect } from 'claude-code/testing'
-import { porPalabras, palabrasPorModelo } from './register'
+import { porPalabras, palabrasPorModelo, siguiente } from './register'
 
 // Los tres últimos bloques son mensajes reales de Jorge, con sus giros y errores de tecleo.
 const casos: [string, string | undefined][] = [
@@ -30,6 +30,11 @@ const casos: [string, string | undefined][] = [
   ['donde quedo el boton', 'haiku'],
   ['validacion', undefined],
   // una regla de arquitectura no debe ganar por la marca "ecosistema ICONE"
+  // regla de Jorge (30 dic 2026): cambios de diseño y rediseños van a Opus, no a Fable
+  ['rediseña la pantalla de inicio', 'opus'],
+  ['replanteemos las tarjetas', 'opus'],
+  ['ajusta el diseño de la nueva plataforma', 'opus'],
+  ['cambia los colores, se ve mal en el celular', 'opus'],
   ['audita toda la aplicación del ecosistema ICONE', 'opus'],
 ]
 
@@ -44,4 +49,11 @@ test('cada modelo tiene al menos 100 palabras que lo activan', async () => {
   for (const nivel of ['fable', 'opus', 'sonnet', 'haiku'] as const) {
     expect(total[nivel]).toBeGreaterThanOrEqual(100)
   }
+})
+
+test('Fable no se queda pegado cuando la tarea pasa a ajustes', async () => {
+  const fable = { nivel: 'fable' as const, motivo: 'arquitectura' }
+  expect(siguiente(fable, true)?.nivel).toBe('fable')
+  expect(siguiente(fable, false)?.nivel).toBe('opus')
+  expect(siguiente({ nivel: 'sonnet', motivo: 'contenido' }, false)?.nivel).toBe('sonnet')
 })

@@ -3,11 +3,18 @@ import type { EngineInterface, Register } from 'claude-code'
 type Nivel = 'fable' | 'opus' | 'sonnet' | 'haiku'
 type Ruta = { nivel: Nivel; motivo: string }
 
+// Modelos vigentes al 30 dic 2026. Opus queda en 5.5 porque es con el que Jorge trabaja bien;
+// Opus 5.6 está disponible a mano con "/modelo opus56".
 const MODELOS: Record<Nivel, { id: string; nombre: string }> = {
-  fable: { id: 'claude-fable-5-1', nombre: 'Fable' },
-  opus: { id: 'claude-opus-5-5', nombre: 'Opus' },
-  sonnet: { id: 'claude-sonnet-5-5', nombre: 'Sonnet' },
-  haiku: { id: 'claude-haiku-5-5', nombre: 'Haiku' },
+  fable: { id: 'claude-fable-5-2', nombre: 'Fable 5.2' },
+  opus: { id: 'claude-opus-5-5', nombre: 'Opus 5.5' },
+  sonnet: { id: 'claude-sonnet-5-6', nombre: 'Sonnet 5.6' },
+  haiku: { id: 'claude-haiku-5-5', nombre: 'Haiku 5.5' },
+}
+
+// Solo a mano: no entran en la elección automática.
+const EXTRA: Record<string, { id: string; nombre: string; nivel: Nivel }> = {
+  opus56: { id: 'claude-opus-5-6', nombre: 'Opus 5.6', nivel: 'opus' },
 }
 
 type Grupo = { nivel: Nivel; motivo: string; palabras: string[]; alInicio?: boolean }
@@ -33,12 +40,25 @@ const FABLE = [
   'decisiones de arquitectura', 'decision tecnica', 'decisiones tecnicas', 'tradeoff', 'trade off',
   'pros y contras', 'alternativas de diseno', 'comparar enfoques', 'comparemos enfoques', 'evaluar enfoques',
   'enfoque tecnico', 'migracion completa', 'migrar todo', 'migremos todo', 'migrar la plataforma',
-  'rediseno', 'redisenar', 'redisenemos', 'reestructur', 'refundar', 'replantear', 'replanteemos',
-  'repensar', 'repensemos', 'reorganizar todo', 'reorganizar el sistema', 'integrar todos los sistemas',
+  'refundar', 'estructura inicial', 'esqueleto del sistema', 'esqueleto de la app', 'cimientos',
+  'base del sistema', 'arranquemos el proyecto', 'empecemos el proyecto', 'montar la base',
+  'primera version del sistema', 'integrar todos los sistemas',
   'integracion de sistemas', 'interoperabilidad', 'gobierno de datos', 'gobernanza', 'capas del sistema',
   'separacion de responsabilidades', 'modelo de dominio', 'ecosistema digital', 'como estructuramos',
   'como organizamos el sistema', 'como deberia estructurarse', 'base tecnica', 'stack tecnologico',
   'elegir el stack', 'que stack', 'stack',
+]
+
+// Regla de Jorge (30 dic 2026): Fable solo para la arquitectura inicial.
+// Rediseños, cambios de diseño y ajustes van a Opus, aunque el mensaje nombre "la nueva plataforma".
+// Por eso este grupo se revisa antes que el de Fable.
+const OPUS_DISENO = [
+  'rediseno', 'redisena', 'redisenar', 'redisenemos', 'reestructur', 'replantea', 'replanteemos',
+  'repensar', 'repensemos', 'reorganiza', 'cambio de diseno', 'cambios de diseno', 'cambia el diseno',
+  'cambiemos el diseno', 'ajusta', 'ajuste', 'ajustemos', 'retoca', 'retoque', 'retoquemos', 'pulir',
+  'pulamos', 'se ve mal', 'se ve feo', 'no me gusta como se ve', 'no me gusta el diseno', 'colores',
+  'paleta de colores', 'tipografia', 'contraste', 'tarjetas', 'version movil', 'version de celular',
+  'en el celular se ve', 'muestra en celular', 'mockup', 'maqueta',
 ]
 
 const OPUS_CODIGO = [
@@ -118,7 +138,7 @@ const escapa = (p: string) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/
 
 // Al inicio del mensaje se tolera un artículo tras el verbo: "corrige tilde" acepta "corrige la tilde".
 const conArticulo = (p: string) => {
-  const [verbo, ...resto] = p.split(' ')
+  const [verbo = '', ...resto] = p.split(' ')
   return resto.length
     ? `${escapa(verbo)}(?:\\s+(?:el|la|los|las|un|una|mi|tu|su))?\\s+${escapa(resto.join(' '))}`
     : escapa(verbo)
@@ -138,6 +158,7 @@ const patronDe = (palabras: string[], alInicio = false): RegExp => {
 
 // Reglas en orden: la primera que coincide gana.
 const GRUPOS: Grupo[] = [
+  { nivel: 'opus', motivo: 'ajustes de diseño', palabras: OPUS_DISENO },
   { nivel: 'fable', motivo: 'arquitectura', palabras: FABLE },
   { nivel: 'haiku', motivo: 'tarea simple', palabras: HAIKU_INICIO, alInicio: true },
   { nivel: 'opus', motivo: 'código', palabras: OPUS_CODIGO },
@@ -156,9 +177,9 @@ export const palabrasPorModelo = (): Record<Nivel, number> => {
 }
 
 const PREGUNTA = `Clasifica la tarea que pide este mensaje. Responde SOLO una palabra:
-ARQUITECTURA (diseñar un sistema o plataforma nueva, decisiones de estructura grandes)
+ARQUITECTURA (solo diseñar desde cero un sistema o plataforma nueva; rediseños, cambios de diseño y ajustes NO son arquitectura)
 CODIGO (programar, depurar, bases de datos, apps)
-CRITERIO (auditorías, estrategia, propuestas comerciales, diseño web)
+CRITERIO (auditorías, estrategia, propuestas comerciales, diseño web, cambios de diseño y ajustes visuales)
 CONTENIDO (presentaciones, material de clase, evaluaciones, documentos, cobros, correos)
 SIMPLE (corregir texto, renombrar, preguntas rápidas)
 SIGUE (continúa la tarea anterior sin cambiar de tema)`
@@ -180,8 +201,17 @@ export const porPalabras = (texto: string): Ruta | undefined => {
   return regla && { nivel: regla.nivel, motivo: regla.motivo }
 }
 
-function muestra($: EngineInterface, ruta: Ruta, aviso: boolean) {
-  const nombre = MODELOS[ruta.nivel].nombre
+/**
+ * Fable solo para el mensaje que pide arquitectura. Si la tarea venía en Fable y el mensaje nuevo
+ * no pide arquitectura (un "sí", un ajuste, "sigue"), ya cambió de etapa: pasa a Opus y avisa.
+ */
+export const siguiente = (r: Ruta | undefined, pideArquitectura: boolean): Ruta | undefined => {
+  if (r?.nivel === 'fable' && !pideArquitectura) return { nivel: 'opus', motivo: 'ajustes (ya pasó la arquitectura)' }
+  return r
+}
+
+function muestra($: EngineInterface, ruta: Ruta, aviso: boolean, nombreFijo?: string) {
+  const nombre = nombreFijo ?? MODELOS[ruta.nivel].nombre
   // el selector de la app no cambia: esta etiqueta dice qué modelo responde
   $.ui.status(`🧠 Responde: ${nombre} · ${ruta.motivo}`)
   if (!aviso) return
@@ -194,33 +224,34 @@ function muestra($: EngineInterface, ruta: Ruta, aviso: boolean) {
 
 export const register: Register = on => {
   let ruta: Ruta | undefined
-  let manual: Nivel | undefined
+  let manual: { id: string; nombre: string; nivel: Nivel } | undefined
 
   const actual = (): Ruta =>
-    manual ? { nivel: manual, motivo: 'fijado a mano' } : ruta ?? { nivel: 'opus', motivo: 'por defecto' }
+    manual ? { nivel: manual.nivel, motivo: 'fijado a mano' } : ruta ?? { nivel: 'opus', motivo: 'por defecto' }
 
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'modelo',
-      description: 'Fija el modelo (fable, opus, sonnet, haiku) o vuelve al modo automático (auto)',
+      description: 'Fija el modelo (fable, opus, opus56, sonnet, haiku) o vuelve al modo automático (auto)',
     })
     muestra($, actual(), false)
     return next(e)
   })
 
   on('command.run', { command: 'modelo' }, async ($, e) => {
-    const pedido = normaliza(e.args)
+    const pedido = normaliza(e.args).replace(/[^a-z0-9]/g, '')
     if (pedido === 'auto' || pedido === '') {
       manual = undefined
       muestra($, actual(), false)
       return { text: 'Modo automático: el modelo se elige según cada tarea.' }
     }
-    if (!(pedido in MODELOS)) {
-      return { text: 'Usa: /modelo fable | opus | sonnet | haiku | auto', exitCode: 1 }
+    const elegido = pedido in MODELOS ? { ...MODELOS[pedido as Nivel], nivel: pedido as Nivel } : EXTRA[pedido]
+    if (!elegido) {
+      return { text: 'Usa: /modelo fable | opus | opus56 | sonnet | haiku | auto', exitCode: 1 }
     }
-    manual = pedido as Nivel
-    muestra($, actual(), false)
-    return { text: `Modelo fijado en ${MODELOS[manual].nombre} hasta que escribas /modelo auto.` }
+    manual = elegido
+    muestra($, actual(), false, manual.nombre)
+    return { text: `Modelo fijado en ${manual.nombre} hasta que escribas /modelo auto.` }
   })
 
   on('prompt.submit', async ($, e, next) => {
@@ -229,11 +260,12 @@ export const register: Register = on => {
 
     const antes = ruta?.nivel
     const porRegla = porPalabras(texto)
+    let pideArquitectura = porRegla?.nivel === 'fable'
 
     if (porRegla) {
       ruta = porRegla
     } else if (ruta && texto.length < 40) {
-      // respuestas cortas ("sí", "dale", "así vamos") siguen con el mismo modelo
+      // respuestas cortas ("sí", "dale", "así vamos") siguen con el mismo modelo (salvo Fable, ver abajo)
     } else {
       const r = await $.model.complete({
         model: 'haiku',
@@ -244,18 +276,23 @@ export const register: Register = on => {
         timeoutMs: 8000,
       })
       const palabra = r.isAnswered ? r.text.trim().toUpperCase().replace(/[^A-Z]/g, '') : ''
+      pideArquitectura = palabra === 'ARQUITECTURA'
       if (palabra !== 'SIGUE' || !ruta) {
         // ante la duda, el modelo fuerte
         ruta = DESDE_HAIKU[palabra] ?? { nivel: 'opus', motivo: 'por defecto' }
       }
     }
 
+    // la tarea pasó de arquitectura a ajustes: Fable no se queda pegado
+    ruta = siguiente(ruta, pideArquitectura)
+
     muestra($, actual(), ruta?.nivel !== antes)
     return next(e)
   }).catch(($, e, next) => next(e))
 
   on('turn.step', async function* ($, e, next) {
-    const nivel = e.agentId ? undefined : manual ?? ruta?.nivel
-    return yield* next(nivel ? { ...e, model: MODELOS[nivel].id } : e)
+    if (e.agentId) return yield* next(e)
+    const id = manual?.id ?? (ruta && MODELOS[ruta.nivel].id)
+    return yield* next(id ? { ...e, model: id } : e)
   })
 }
